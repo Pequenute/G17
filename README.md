@@ -1,4 +1,5 @@
-# Lógica Computacional 2026/2027
-João Pinheiro A100089
-
-Hugo Moura A111215
+# G17
+Novo repositório do grupo 17 (LC)
+Feito por:  Hugo Moura, a111215
+            João Pinheiro, a100089
+Disclaimer sobre IA usada: (Colocar LLMs usados aqui)
