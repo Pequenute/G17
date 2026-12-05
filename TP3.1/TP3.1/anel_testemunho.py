@@ -44,6 +44,26 @@ def _(mo):
 
     **Requisito:** `pdr_lia.py` (o ficheiro fornecido) tem de estar na mesma pasta deste notebook.
     Resultados: `sat` = existe invariante (seguro) · `unsat` = erro alcançável · `unknown` = limite atingido.
+
+    ### Correspondência com os nomes do enunciado
+
+    | enunciado | neste notebook |
+    |---|---|
+    | `anel(N, regenera)` | `Anel(N, regenerar)` — atributos `X`, `Xp`, `init`, `trans`, `mau`; métodos `em`, `passo`, `linha`, `de`, `copia` para outras cópias das variáveis |
+    | `k_inducao(S, k)` | `k_inducao(S, kmax, simples)` (texto) e `contra_exemplo_passo(S, k)` (dados: modelo e estados) |
+    | `itp_mc(S, ...)` | `itp_mc(S, tempo)` → `("safe", inv)`, `("unsafe", (n, m))` ou `("unknown", None)` |
+    | `e_invariante(S, inv)` | `e_invariante(S, inv)` (3 testes de insatisfazibilidade) |
+    | `bmc(S, K)` | `bmc_traco(S, K)` → lista de passos (regra, processo, estado) ou `None`; `bmc` devolve o modelo |
+
+    ### Tradução do SFOTS para o CFA do `pdr_lia.py`
+
+    O PDR de `pdr_lia.py` só aceita variáveis `Int`. Cada booleano $b$ é representado por um inteiro
+    $b\in\{0,1\}$ (`T(v)` ≡ `v == 1`, `F(v)` ≡ `v == 0`). O CFA tem um só local de trabalho:
+    `system → loop` ($\mathsf{I}'$), `loop → loop` ($\mathsf{T}$) e `loop → error` ($\mathsf{E}\land\mathsf{X}'=\mathsf{X}$).
+    As restrições de domínio $0\le b\le 1$ estão **em todos** os ramos que escrevem em $\mathsf{X}'$
+    (nas transições `_mov` e no ramo de inicialização), senão o PDR poderia usar valores fora de $\{0,1\}$ como predecessores
+    espúrios. O ramo `loop → error` não altera as variáveis, por isso a imposição do domínio sobre $\mathsf{X}$ basta.
+    Um invariante $P_{loop}$ obtido sobre inteiros volta a booleano com $n\mapsto \mathtt{If}(b,1,0)$.
     """)
     return
 
@@ -214,8 +234,38 @@ def _(traco, z3):
         out.append(f"não provado até k={kmax}")
         return "\n".join(out)
 
-    return bmc, k_inducao
+    def contra_exemplo_passo(S, k, simples=False):
+        """Contra-exemplo ao passo da k-indução: (modelo, estados E_0..E_k) ou None se o passo é UNSAT."""
+        E = [S.copia(j) for j in range(k + 1)]
+        s = z3.Solver()
+        for j in range(k):
+            s.add(z3.Not(S.em(S.mau, E[j])), S.passo(S.trans, E[j], E[j + 1]))
+        s.add(S.em(S.mau, E[k]))
+        if simples:
+            s.add([z3.Or([x != y for x, y in zip(E[a], E[b])])
+                   for a in range(k + 1) for b in range(a + 1, k + 1)])
+        return (s.model(), E) if s.check() == z3.sat else None
 
+    def passos_traco(S, m, E):
+        """Traço como dados: para cada passo, a regra, o processo que se moveu e o estado (w,c,t por processo)."""
+        val = lambda x: z3.is_true(m.eval(x, model_completion=True))
+        out = []
+        for j, V in enumerate(E):
+            if j == 0:
+                regra, proc = "início", ""
+            else:
+                nome = next((r for r, f in S.movs if val(S.passo(f, E[j - 1], V))), "?")
+                regra, proc = nome.split("(")[0], nome.split("(")[1].rstrip(")")
+            est = tuple((val(V[3 * i]), val(V[3 * i + 1]), val(V[3 * i + 2])) for i in range(S.N))
+            out.append({"passo": j, "regra": regra, "processo": proc, "estado": est})
+        return out
+
+    def bmc_traco(S, K):
+        """Traço mais curto (<= K passos) de I até E, ou None. Cada passo indica a regra e o processo."""
+        k, m, E = bmc(S, K)
+        return None if k is None else passos_traco(S, m, E[: k + 1])
+
+    return bmc, bmc_traco, contra_exemplo_passo, k_inducao, passos_traco
 
 @app.cell
 def _(e_unsat, time, z3):
@@ -239,20 +289,31 @@ def _(e_unsat, time, z3):
         s.set("timeout", max(1000, int(ms)))
         s.add(z3.ForAll(vars_A, z3.Implies(A, I(*comum))),
               z3.ForAll(vars_B, z3.Implies(z3.And(I(*comum), B), False)))
-        if s.check() != z3.sat:
-            raise RuntimeError("sem interpolante (limite de tempo?)")
-        return z3.simplify(s.model().eval(I(*comum)))
+        r = s.check()
+        if r != z3.sat:
+            raise RuntimeError(f"CHC do interpolante: {r} ({s.reason_unknown()})")
+        # o Spacer pode devolver a interpretação com ∃ (que depois não aceita no corpo de uma regra):
+        # com variáveis booleanas o quantificador elimina-se exatamente com a tactic qe
+        return z3.simplify(z3.Tactic("qe")(s.model().eval(I(*comum))).as_expr())
 
-    def itp(S, tempo, kmax=40):
+    def _itp(S, tempo, kmax=40):
         """
-        Interpolantes e invariantes (McMillan).
-        R := Init;  A := R(X0) ∧ T(X0,X1);  B := T(X1,X2) ∧ ... ∧ T(X_{k-1},Xk) ∧ (Mau(X1) ∨ ... ∨ Mau(Xk)).
-        A∧B sat: se R = Init é um erro real; senão k++ e recomeça.
-        A∧B unsat: I := interpolante(A,B); se I ⇒ R, R é invariante indutivo; senão R := R ∨ I.
+        Interpolantes e invariantes (McMillan), com a rotina do majorante.
+        R := Init;  A := R(X0) ∧ T(X0,X1)   (n = 1 passo);
+        B := T(X1,X2) ∧ ... ∧ T(X_{k-1},Xk) ∧ (Mau(X1) ∨ ... ∨ Mau(Xk))   (m = k passos).
+        A∧B sat: se R = Init é um erro real em (n,m)=(1,k); senão R é grosseiro demais: k++ e recomeça.
+        A∧B unsat: I := interpolante(A,B); se I ⇒ R, R é invariante indutivo; senão R := R ∨ I (majorante).
+        Devolve (resultado, invariante, k, nº de interpolantes).
         """
         prazo, n, k = time.time() + tempo, 0, 0
-        if not e_unsat(S.init, S.mau):
-            return "unsat", None, "k=0"
+        resta = lambda: max(1, int((prazo - time.time()) * 1000))
+        def verifica(*fs):                                       # com timeout: sat/unsat/unknown
+            s = z3.Solver()
+            s.set("timeout", resta())
+            s.add(*fs)
+            return s.check()
+        if verifica(S.init, S.mau) != z3.unsat:
+            return "unsat", None, 0, n
         for k in range(1, kmax + 1):
             R, primeiro = S.init, True
             while time.time() < prazo:
@@ -260,21 +321,40 @@ def _(e_unsat, time, z3):
                 A = z3.And(S.em(R, E[0]), S.passo(S.trans, E[0], E[1]))
                 B = z3.And([S.passo(S.trans, E[j], E[j + 1]) for j in range(1, k)]
                            + [z3.Or([S.em(S.mau, E[j]) for j in range(1, k + 1)])])
-                if not e_unsat(A, B):
+                r = verifica(A, B)
+                if r == z3.unknown:
+                    return "unknown", None, k, n
+                if r == z3.sat:
                     if primeiro:
-                        return "unsat", None, f"k={k}, {n} interpolantes"
+                        return "unsat", None, k, n
                     break                                        # R grosseiro demais: aumenta k
                 I = S.de(_interpolante(A, B, E[0] + E[1], [x for V in E[1:] for x in V], E[1],
                                        (prazo - time.time()) * 1000), E[1])
                 n += 1
-                if e_unsat(I, z3.Not(R)):                        # I ⇒ R: ponto fixo
-                    return "sat", z3.simplify(R), f"k={k}, {n} interpolantes"
+                if verifica(I, z3.Not(R)) == z3.unsat:           # I ⇒ R: ponto fixo
+                    return "sat", z3.simplify(R), k, n
                 R, primeiro = z3.Or(R, I), False
             else:
                 break
-        return "unknown", None, f"k={k}, {n} interpolantes"
+        return "unknown", None, k, n
 
-    return itp, spacer
+    def itp(S, tempo, kmax=40):
+        """Interface da tabela: (resultado sat/unsat/unknown, invariante, descrição das iterações)."""
+        try:
+            res, inv, k, n = _itp(S, tempo, kmax)
+        except RuntimeError:                                     # o Spacer não conseguiu o interpolante a tempo
+            return "unknown", None, "interpolante indisponível"
+        return res, inv, f"(n,m)=(1,{k}), {n} interpolantes"
+
+    def itp_mc(S, tempo=60, kmax=40):
+        """Interface do enunciado: ('safe', inv) | ('unsafe', (n, m)) | ('unknown', None)."""
+        try:
+            res, inv, k, _ = _itp(S, tempo, kmax)
+        except RuntimeError:
+            return "unknown", None
+        return {"sat": ("safe", inv), "unsat": ("unsafe", (1, k))}.get(res, ("unknown", None))
+
+    return itp, itp_mc, spacer
 
 
 @app.cell
@@ -302,11 +382,21 @@ def _(Anel, ast, mo, pathlib, time, z3):
         }, "anel")
         prazo = time.time() + tempo
 
-        class ComTempo(ns["PDR"]):                      # só acrescenta um limite de tempo
+        class ComTempo(ns["PDR"]):                      # só acrescenta um limite de tempo (também dentro do Z3)
             def tem_predecessor(self, cubo, l, i):
-                if time.time() > prazo:
-                    raise ns["Limite"]
-                return super().tem_predecessor(cubo, l, i)
+                for a, tau in self.S.entradas(l):
+                    resta = int((prazo - time.time()) * 1000)
+                    if resta <= 0:
+                        raise ns["Limite"]
+                    s = z3.Solver()
+                    s.set("timeout", resta)
+                    s.add(self.F(i - 1, a), tau, self.S.linha(ns["conj"](cubo)))
+                    r = s.check()
+                    if r == z3.unknown:
+                        raise ns["Limite"]
+                    if r == z3.sat:
+                        return a, tau, s.model()
+                return None
 
         p = ComTempo(S, max_N=4 * N + 10, max_passos=max_passos)
         res, test = p.resolve()
@@ -321,7 +411,84 @@ def _(Anel, ast, mo, pathlib, time, z3):
 
 
 @app.cell
-def _(Anel, itp, pdr, spacer, tamanho, time, verifica_invariante):
+def _(verifica_invariante, z3):
+    from collections import deque
+
+    def e_invariante(S, inv):
+        """Verificação independente (R3): I∧¬inv, inv∧T∧¬inv' e inv∧E insatisfazíveis (só Z3 sobre o SFOTS)."""
+        return all(verifica_invariante(S, inv).values())
+
+    def bfs_ref(N, regenera=False):
+        """Referência independente (Python puro, sem Z3): pesquisa em largura dos estados acessíveis.
+        Estado = tuplo de (w, c, t) por processo. Devolve ('safe', nº de estados, dist) ou ('unsafe', profundidade mínima, dist)."""
+        ini = tuple((0, 0, 1 if i == 0 else 0) for i in range(N))
+        def mod(s, upd):
+            l = [list(p) for p in s]
+            for (j, k), v in upd.items():
+                l[j][k] = v
+            return tuple(tuple(p) for p in l)
+        def succ(s):
+            for i in range(N):
+                w, c, t = s[i]
+                n = (i + 1) % N
+                if not w and not c:
+                    yield mod(s, {(i, 0): 1})
+                if w and t:
+                    yield mod(s, {(i, 0): 0, (i, 1): 1})
+                if c:
+                    yield mod(s, {(i, 1): 0, (i, 2): 0, (n, 2): 1})
+                if not w and not c and t:
+                    yield mod(s, {(i, 2): 0, (n, 2): 1})
+                if regenera and w and not t:
+                    yield mod(s, {(i, 2): 1})
+        dist, fila = {ini: 0}, deque([ini])
+        while fila:
+            s = fila.popleft()
+            if sum(p[1] for p in s) >= 2:
+                return "unsafe", dist[s], dist
+            for u in succ(s):
+                if u not in dist:
+                    dist[u] = dist[s] + 1
+                    fila.append(u)
+        return "safe", len(dist), dist
+
+    def estado_tuplo(S, m, V):
+        """Estado de um modelo m sobre as variáveis V, como tuplo de (w, c, t) com 0/1."""
+        val = lambda x: 1 if z3.is_true(m.eval(x, model_completion=True)) else 0
+        return tuple((val(V[3 * i]), val(V[3 * i + 1]), val(V[3 * i + 2])) for i in range(S.N))
+
+    def valida_traco(S, passos):
+        """O traço devolvido pelo bmc é um traço do SFOTS: começa em I, cada passo satisfaz T, acaba em E."""
+        B = z3.BoolVal
+        V = [[B(bool(x)) for p in st["estado"] for x in p] for st in passos]
+        def vale(f):
+            s = z3.Solver()
+            s.add(z3.Not(f))
+            return s.check() == z3.unsat
+        return (vale(S.em(S.init, V[0]))
+                and all(vale(S.passo(S.trans, V[j], V[j + 1])) for j in range(len(V) - 1))
+                and vale(S.em(S.mau, V[-1])))
+
+    def valida_tudo(linhas, N, regenera):
+        """Compara os resultados com a BFS (N <= 3) e entre si. Devolve (ok, mensagem)."""
+        trad = {"sat": "safe", "unsat": "unsafe"}
+        rs = {l["algoritmo"]: trad[l["resultado"]] for l in linhas if l["resultado"] in trad}
+        msgs = []
+        if len(set(rs.values())) > 1:
+            msgs.append(f"discordância entre algoritmos: {rs}")
+        if N <= 3:
+            ref = bfs_ref(N, regenera)[0]
+            if any(r != ref for r in rs.values()):
+                msgs.append(f"difere da BFS ({ref}): {rs}")
+        if any(l["verificado"] is not True for l in linhas if l["resultado"] == "sat"):
+            msgs.append("invariante inválido")
+        return (not msgs), ("ok" if not msgs else "; ".join(msgs))
+
+    return bfs_ref, e_invariante, estado_tuplo, valida_traco, valida_tudo
+
+
+@app.cell
+def _(Anel, itp, pdr, spacer, tamanho, time, valida_tudo, verifica_invariante):
     def corre_todos(N, regenerar, tempo):
         """Corre interpolantes, Spacer e PDR. Devolve (linhas da tabela, {algoritmo: invariante})."""
         S = Anel(N, regenerar)
@@ -334,13 +501,17 @@ def _(Anel, itp, pdr, spacer, tamanho, time, verifica_invariante):
                 res, inv, it = f(*args)
             except Exception as e:                       # noqa: BLE001
                 res, inv, it = "erro", None, repr(e)[:60]
-            linha = {"N": N, "algoritmo": nome, "resultado": res, "tempo (s)": round(time.time() - t0, 2),
+            linha = {"N": N, "variante": "regenerar" if regenerar else "segura", "algoritmo": nome,
+                     "resultado": res, "tempo (s)": round(time.time() - t0, 2),
                      "iterações": it, "cláusulas": "", "nós": "", "verificado": ""}
             if inv is not None:
                 linha["cláusulas"], linha["nós"] = tamanho(inv)
                 linha["verificado"] = all(verifica_invariante(S, inv).values())
                 invs[nome] = inv
             linhas.append(linha)
+        ok, msg = valida_tudo(linhas, N, regenerar)
+        for l in linhas:
+            l["validação"] = msg
         return linhas, invs
 
     return (corre_todos,)
@@ -353,10 +524,9 @@ def _(mo):
     simples = mo.ui.checkbox(label="k-indução com simple path")
     tempo = mo.ui.number(10, 3600, value=300, label="limite (s) por algoritmo")
     Ns = mo.ui.multiselect(options=["2", "3", "4", "5", "6", "7"], value=["2", "3", "4"], label="N no benchmark")
-    variante_bench = mo.ui.checkbox(label="benchmark da variante (insegura)")
     mo.vstack([mo.md("## Parâmetros"), mo.hstack([N, kmax, simples], justify="start"),
-               mo.hstack([tempo, Ns, variante_bench], justify="start")])
-    return N, Ns, kmax, simples, tempo, variante_bench
+               mo.hstack([tempo, Ns], justify="start")])
+    return N, Ns, kmax, simples, tempo
 
 
 @app.cell(hide_code=True)
@@ -384,16 +554,42 @@ def _(mo):
     A propriedade «nunca há dois processos na secção crítica» **não é indutiva**: há estados seguros mas inalcançáveis
     (p. ex. um processo na secção crítica sem testemunho) que passam a um estado de erro num só passo.
     Para $N\\geq 3$ há ainda um ciclo de estados seguros e inalcançáveis com **dois testemunhos** a circular,
-    por isso o passo indutivo é satisfazível para qualquer $k$ (verificado por enumeração para $N\\leq 5$).
+    por isso, sem a restrição de *simple path*, o passo indutivo é satisfazível para qualquer $k$ (a tabela abaixo
+    mostra-o para os $k$ testados).
+
+    Para cada contra-exemplo ao passo, o notebook verifica que **o primeiro estado é inacessível** de duas maneiras
+    independentes: viola o invariante indutivo escrito à mão (que sobre-aproxima os estados acessíveis) e, para
+    $N\\leq 3$, não pertence ao conjunto de estados descoberto pela BFS.
     """), btn_kind])
     return (btn_kind,)
 
 
 @app.cell
-def _(Anel, N, btn_kind, k_inducao, kmax, mo, simples):
+def _(Anel, N, bfs_ref, btn_kind, contra_exemplo_passo, e_unsat, estado_tuplo, k_inducao, kmax, mo, simples, z3):
     mo.stop(not btn_kind.value, mo.md("Carrega em «Executar k-indução»"))
     _S = Anel(N.value)
-    mo.md("```text\n" + k_inducao(_S, kmax.value, simples.value) + "\n```")
+    _txt = mo.md("```text\n" + k_inducao(_S, kmax.value, simples.value) + "\n```")
+    _ref = bfs_ref(N.value)[2] if N.value <= 3 else None
+    _linhas = []
+    for _k in range(1, kmax.value + 1):
+        _r = contra_exemplo_passo(_S, _k, simples.value)
+        if _r is None:
+            _linhas.append({"k": _k, "passo indutivo": "UNSAT (k-indução prova a propriedade)"})
+            break
+        _m, _E = _r
+        _e0 = estado_tuplo(_S, _m, _E[0])
+        _s = z3.Solver()
+        _s.add(_S.em(_S.inv_maos(), _E[0]))
+        _s.add(*[v == _m.eval(v, model_completion=True) for v in _E[0]])
+        _viola_inv = _s.check() == z3.unsat           # estado fixado ∧ invariante insatisfazível
+        _linhas.append({"k": _k, "passo indutivo": "SAT (falha)",
+                        "1.º estado (W C T por processo)": " ".join("".join(c if x else "-" for c, x in zip("WCT", p)) for p in _e0),
+                        "viola o invariante": _viola_inv,
+                        "fora da BFS": (_e0 not in _ref) if _ref is not None else "n/d (N > 3)"})
+        assert _viola_inv, "o 1.º estado do contra-exemplo devia violar o invariante (ser inacessível)"
+        if _ref is not None:
+            assert _e0 not in _ref, "o 1.º estado do contra-exemplo é acessível?!"
+    mo.vstack([_txt, mo.md("**Inacessibilidade dos contra-exemplos ao passo indutivo**"), mo.ui.table(_linhas, selection=None)])
     return
 
 
@@ -417,7 +613,9 @@ def _(N, btn_seg, corre_todos, mo, tempo):
         f"invariante de {k}": mo.md("```text\n" + str(v) + "\n```")
         for k, v in _invs.items() if len(str(v)) < 3000
     })
-    mo.vstack([mo.ui.table(_linhas, selection=None), _acc])
+    assert _linhas[0]["validação"] == "ok", _linhas[0]["validação"]
+    mo.vstack([mo.md(f"Validação automática (BFS para N ≤ 3, acordo entre algoritmos, `e_invariante`): **{_linhas[0]['validação']}**"),
+               mo.ui.table(_linhas, selection=None), _acc])
     return
 
 
@@ -434,15 +632,25 @@ def _(mo):
 
 
 @app.cell
-def _(Anel, N, bmc, btn_var, corre_todos, mo, tempo, traco):
+def _(Anel, N, bfs_ref, bmc_traco, btn_var, corre_todos, mo, tempo, valida_traco):
     mo.stop(not btn_var.value, mo.md("*Carrega em «Executar a variante».*"))
     _S = Anel(N.value, True)
-    _k, _m, _E = bmc(_S, 12)
+    _tr = bmc_traco(_S, 12)
+    assert _tr is not None, "o BMC devia encontrar um erro na variante"
+    assert valida_traco(_S, _tr), "o traço do BMC não é um traço do SFOTS"
+    _k = len(_tr) - 1
+    if N.value <= 3:
+        assert _k == bfs_ref(N.value, True)[1], "o BMC não deu o traço mais curto (BFS)"
     _linhas, _ = corre_todos(N.value, True, tempo.value)
+    assert _linhas[0]["validação"] == "ok", _linhas[0]["validação"]
+    _tab = [{"passo": t["passo"], "regra": t["regra"], "processo": t["processo"],
+             "estado (W C T)": " ".join("".join(c if x else "-" for c, x in zip("WCT", p)) for p in t["estado"])}
+            for t in _tr]
     mo.vstack([
         mo.ui.table(_linhas, selection=None),
-        mo.md(f"**Traço de erro mais curto (BMC): {_k} passos** (W=espera, C=crítica, T=testemunho)\n\n```text\n"
-              + traco(_S, _m, _E) + "\n```"),
+        mo.md(f"**Traço de erro mais curto (BMC): {_k} passos**, validado como traço do SFOTS "
+              f"(começa em I, cada passo satisfaz T, acaba em E)" + (" e com a profundidade da BFS" if N.value <= 3 else "")),
+        mo.ui.table(_tab, selection=None),
     ])
     return
 
@@ -451,7 +659,7 @@ def _(Anel, N, bmc, btn_var, corre_todos, mo, tempo, traco):
 def _(mo):
     btn_bench = mo.ui.run_button(label="Executar o benchmark")
     mo.vstack([mo.md("""
-    ## 5. Comparação para $N$ crescente
+    ## 5. Comparação para $N$ crescente (Aviso: demora muito tempo)
 
     Tempo, iterações e dimensão do invariante do PDR, do algoritmo de interpolantes e do Spacer
     (sequencialmente, com o limite de tempo por algoritmo definido acima).
@@ -460,13 +668,23 @@ def _(mo):
 
 
 @app.cell
-def _(Ns, btn_bench, corre_todos, mo, tempo, variante_bench):
+def _(Ns, btn_bench, corre_todos, mo, tempo):
     mo.stop(not btn_bench.value, mo.md("*Escolhe os N e carrega em «Executar o benchmark».*"))
     _linhas = []
     for _n in sorted(int(x) for x in Ns.value):
-        _l, _ = corre_todos(_n, variante_bench.value, tempo.value)
-        _linhas += _l
-    mo.ui.table(_linhas, selection=None)
+        for _reg in (False, True):
+            _l, _ = corre_todos(_n, _reg, tempo.value)
+            _linhas += _l
+    _bad = sorted({l["validação"] for l in _linhas if l["validação"] != "ok"})
+    mo.vstack([
+        mo.ui.table(_linhas, selection=None),
+        mo.md("**Validação:** todos os resultados concordam entre si, os invariantes passam em `e_invariante` "
+              "e (N ≤ 3) coincidem com a BFS." if not _bad else f"**Atenção:** {_bad}"),
+        mo.md("**Limite prático:** ver a coluna «tempo (s)». Os interpolantes e o Spacer respondem em frações de segundo "
+              "até aos N testados; o PDR didático é o primeiro a ficar lento (dezenas de segundos já em N = 3, "
+              "minutos a partir de N = 5), pelo que a comparação deve parar no maior N em que o PDR ainda responde "
+              "dentro do limite escolhido."),
+    ])
     return
 
 
