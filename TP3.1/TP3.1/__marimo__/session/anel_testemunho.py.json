@@ -233,7 +233,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"5-comparacao-para-n-crescente-aviso-demora-muito-tempo\">5. Compara\u00e7\u00e3o para <marimo-tex class=\"arithmatex\">||(N||)</marimo-tex> crescente (Aviso: demora muito tempo)</h2>\n<span class=\"paragraph\">Tempo, itera\u00e7\u00f5es e dimens\u00e3o do invariante do PDR, do algoritmo de interpolantes e do Spacer\n(sequencialmente, com o limite de tempo por algoritmo definido acima).</span></span><marimo-ui-element object-id='qnkX-0' random-id='2f421fdc-35eb-0ad5-b13f-fedbd8dbad86'><marimo-button data-initial-value='0' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eExecutar o benchmark&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-kind='&quot;neutral&quot;' data-disabled='false' data-full-width='false'></marimo-button></marimo-ui-element></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"5-comparacao-para-n-crescente-aviso-demora-muito-tempo\">5. Compara\u00e7\u00e3o para <marimo-tex class=\"arithmatex\">||(N||)</marimo-tex> crescente (Aviso: demora muito tempo)</h2>\n<span class=\"paragraph\">Tempo, itera\u00e7\u00f5es e dimens\u00e3o do invariante do PDR, do algoritmo de interpolantes e do Spacer\n(sequencialmente, com o limite de tempo por algoritmo definido acima).</span></span><marimo-ui-element object-id='qnkX-0' random-id='8e2be055-b786-ba98-ee82-9313bab68648'><marimo-button data-initial-value='0' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eExecutar o benchmark&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-kind='&quot;neutral&quot;' data-disabled='false' data-full-width='false'></marimo-button></marimo-ui-element></div>"
           }
         }
       ],
@@ -245,9 +245,9 @@
       "outputs": [
         {
           "type": "error",
-          "ename": "interruption",
+          "ename": "exception",
           "evalue": "This cell was interrupted and needs to be re-run",
-          "traceback": []
+          "traceback": null
         }
       ],
       "console": [

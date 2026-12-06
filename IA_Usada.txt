@@ -1,1 +1,2 @@
-Código feito com a ajuda do copilot integrado no VS Code, com a utilização de sugestões de linha
+Código feito com a ajuda de: copilot integrado no VS Code, com a utilização de sugestões de linha
+                             gemini e claude para ajudar com células markdown, verificações adicionais e apresentação geral
