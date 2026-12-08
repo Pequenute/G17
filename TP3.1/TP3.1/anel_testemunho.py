@@ -42,7 +42,6 @@ def _(mo):
 
     Estado de erro: $\bigvee_{i<j} c_i \wedge c_j$.
 
-    **Requisito:** `pdr_lia.py` (o ficheiro fornecido) tem de estar na mesma pasta deste notebook.
     Resultados: `sat` = existe invariante (seguro) · `unsat` = erro alcançável · `unknown` = limite atingido.
 
     ### Correspondência com os nomes do enunciado
@@ -55,9 +54,9 @@ def _(mo):
     | `e_invariante(S, inv)` | `e_invariante(S, inv)` (3 testes de insatisfazibilidade) |
     | `bmc(S, K)` | `bmc_traco(S, K)` → lista de passos (regra, processo, estado) ou `None`; `bmc` devolve o modelo |
 
-    ### Tradução do SFOTS para o CFA do `pdr_lia.py`
+    ### Tradução do SFOTS para o CFA do algoritmo PDR
 
-    O PDR de `pdr_lia.py` só aceita variáveis `Int`. Cada booleano $b$ é representado por um inteiro
+    O PDR só aceita variáveis `Int`. Cada booleano $b$ é representado por um inteiro
     $b\in\{0,1\}$ (`T(v)` ≡ `v == 1`, `F(v)` ≡ `v == 0`). O CFA tem um só local de trabalho:
     `system → loop` ($\mathsf{I}'$), `loop → loop` ($\mathsf{T}$) e `loop → error` ($\mathsf{E}\land\mathsf{X}'=\mathsf{X}$).
     As restrições de domínio $0\le b\le 1$ estão **em todos** os ramos que escrevem em $\mathsf{X}'$
@@ -190,7 +189,7 @@ def _(z3):
             linhas.append(f"{j:3d}  {regra:13s} {est}")
         return "\n".join(linhas)
 
-    return e_unsat, tamanho, traco, verifica_invariante
+    return tamanho, traco, verifica_invariante
 
 
 @app.cell
@@ -265,10 +264,11 @@ def _(traco, z3):
         k, m, E = bmc(S, K)
         return None if k is None else passos_traco(S, m, E[: k + 1])
 
-    return bmc, bmc_traco, contra_exemplo_passo, k_inducao, passos_traco
+    return bmc_traco, contra_exemplo_passo, k_inducao
+
 
 @app.cell
-def _(e_unsat, time, z3):
+def _(time, z3):
     def spacer(S, tempo):
         """O sistema de CHC's  Init→P,  P∧T→P',  P∧Mau→⊥  entregue ao Spacer."""
         P = z3.Function("P", *[z3.BoolSort()] * len(S.X), z3.BoolSort())
@@ -354,7 +354,7 @@ def _(e_unsat, time, z3):
             return "unknown", None
         return {"sat": ("safe", inv), "unsat": ("unsafe", (1, k))}.get(res, ("unknown", None))
 
-    return itp, itp_mc, spacer
+    return itp, spacer
 
 
 @app.cell
@@ -484,7 +484,7 @@ def _(verifica_invariante, z3):
             msgs.append("invariante inválido")
         return (not msgs), ("ok" if not msgs else "; ".join(msgs))
 
-    return bfs_ref, e_invariante, estado_tuplo, valida_traco, valida_tudo
+    return bfs_ref, estado_tuplo, valida_traco, valida_tudo
 
 
 @app.cell
@@ -526,7 +526,7 @@ def _(mo):
     Ns = mo.ui.multiselect(options=["2", "3", "4", "5", "6", "7"], value=["2", "3", "4"], label="N no benchmark")
     mo.vstack([mo.md("## Parâmetros"), mo.hstack([N, kmax, simples], justify="start"),
                mo.hstack([tempo, Ns], justify="start")])
-    return N, Ns, kmax, simples, tempo
+    return N, kmax, simples, tempo
 
 
 @app.cell(hide_code=True)
@@ -565,7 +565,19 @@ def _(mo):
 
 
 @app.cell
-def _(Anel, N, bfs_ref, btn_kind, contra_exemplo_passo, e_unsat, estado_tuplo, k_inducao, kmax, mo, simples, z3):
+def _(
+    Anel,
+    N,
+    bfs_ref,
+    btn_kind,
+    contra_exemplo_passo,
+    estado_tuplo,
+    k_inducao,
+    kmax,
+    mo,
+    simples,
+    z3,
+):
     mo.stop(not btn_kind.value, mo.md("Carrega em «Executar k-indução»"))
     _S = Anel(N.value)
     _txt = mo.md("```text\n" + k_inducao(_S, kmax.value, simples.value) + "\n```")
@@ -632,7 +644,17 @@ def _(mo):
 
 
 @app.cell
-def _(Anel, N, bfs_ref, bmc_traco, btn_var, corre_todos, mo, tempo, valida_traco):
+def _(
+    Anel,
+    N,
+    bfs_ref,
+    bmc_traco,
+    btn_var,
+    corre_todos,
+    mo,
+    tempo,
+    valida_traco,
+):
     mo.stop(not btn_var.value, mo.md("*Carrega em «Executar a variante».*"))
     _S = Anel(N.value, True)
     _tr = bmc_traco(_S, 12)
@@ -651,39 +673,6 @@ def _(Anel, N, bfs_ref, bmc_traco, btn_var, corre_todos, mo, tempo, valida_traco
         mo.md(f"**Traço de erro mais curto (BMC): {_k} passos**, validado como traço do SFOTS "
               f"(começa em I, cada passo satisfaz T, acaba em E)" + (" e com a profundidade da BFS" if N.value <= 3 else "")),
         mo.ui.table(_tab, selection=None),
-    ])
-    return
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    btn_bench = mo.ui.run_button(label="Executar o benchmark")
-    mo.vstack([mo.md("""
-    ## 5. Comparação para $N$ crescente (Aviso: demora muito tempo)
-
-    Tempo, iterações e dimensão do invariante do PDR, do algoritmo de interpolantes e do Spacer
-    (sequencialmente, com o limite de tempo por algoritmo definido acima).
-    """), btn_bench])
-    return (btn_bench,)
-
-
-@app.cell
-def _(Ns, btn_bench, corre_todos, mo, tempo):
-    mo.stop(not btn_bench.value, mo.md("*Escolhe os N e carrega em «Executar o benchmark».*"))
-    _linhas = []
-    for _n in sorted(int(x) for x in Ns.value):
-        for _reg in (False, True):
-            _l, _ = corre_todos(_n, _reg, tempo.value)
-            _linhas += _l
-    _bad = sorted({l["validação"] for l in _linhas if l["validação"] != "ok"})
-    mo.vstack([
-        mo.ui.table(_linhas, selection=None),
-        mo.md("**Validação:** todos os resultados concordam entre si, os invariantes passam em `e_invariante` "
-              "e (N ≤ 3) coincidem com a BFS." if not _bad else f"**Atenção:** {_bad}"),
-        mo.md("**Limite prático:** ver a coluna «tempo (s)». Os interpolantes e o Spacer respondem em frações de segundo "
-              "até aos N testados; o PDR didático é o primeiro a ficar lento (dezenas de segundos já em N = 3, "
-              "minutos a partir de N = 5), pelo que a comparação deve parar no maior N em que o PDR ainda responde "
-              "dentro do limite escolhido."),
     ])
     return
 
