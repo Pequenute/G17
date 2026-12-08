@@ -523,9 +523,8 @@ def _(mo):
     kmax = mo.ui.slider(1, 12, value=6, label="k máximo (k-indução)")
     simples = mo.ui.checkbox(label="k-indução com simple path")
     tempo = mo.ui.number(10, 3600, value=300, label="limite (s) por algoritmo")
-    Ns = mo.ui.multiselect(options=["2", "3", "4", "5", "6", "7"], value=["2", "3", "4"], label="N no benchmark")
-    mo.vstack([mo.md("## Parâmetros"), mo.hstack([N, kmax, simples], justify="start"),
-               mo.hstack([tempo, Ns], justify="start")])
+    #Ns = mo.ui.multiselect(options=["2", "3", "4", "5", "6", "7"], value=["2", "3", "4"], label="N no benchmark")
+    mo.vstack([mo.md("## Parâmetros"), mo.hstack([N, kmax, simples], justify="start")])
     return N, kmax, simples, tempo
 
 
